@@ -1,0 +1,10 @@
+# Only what the image needs. Everything else, .env included, stays out of the build.
+*
+!backend/pyproject.toml
+!backend/uv.lock
+!backend/app
+!frontend
+frontend/node_modules
+frontend/.next
+frontend/out
+**/__pycache__

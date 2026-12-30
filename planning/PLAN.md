@@ -494,7 +494,7 @@ The frontend is a single-page application with a dense, terminal-inspired layout
 ```
 Stage 1: Node 20 slim
   - Copy frontend/
-  - npm install && npm run build (produces static export)
+  - npm ci && npm run build (produces static export)
 
 Stage 2: Python 3.12 slim
   - Install uv
@@ -503,7 +503,8 @@ Stage 2: Python 3.12 slim
   - Copy frontend build output into a static/ directory
   - Expose port 8080
   - Set DB_PATH=/app/db/finally.db
-  - CMD: uvicorn serving FastAPI app on 0.0.0.0:8080
+  - CMD: uvicorn serving FastAPI app on 0.0.0.0:8080, with a 3 second graceful
+    shutdown limit (otherwise an open browser tab stops it from exiting)
 ```
 
 FastAPI serves the static frontend files and all API routes on port 8080.
@@ -573,6 +574,7 @@ Both commands are safe to run repeatedly. The SQLite database persists on the na
 - It sets `LLM_MOCK=true` for speed and determinism, and an empty `MASSIVE_API_KEY` so the simulator is always used. It does not load `.env`
 - It never uses the `finally-data` volume. The database is on a `tmpfs` mount, so each run starts fresh
 - It publishes no host ports, so it can run while the app is running
+- The Playwright container shares the app container's network and opens the app on `localhost`. On any other `http` address browsers turn off `crypto.randomUUID`, which the frontend needs for request IDs
 
 **Smoke test**: separately, run `docker compose up --build` from a fresh checkout with no `.env`, using a different project name, volume name and host port if the app is already in use. Check that ten simulated prices and the $10,000 balance appear, chat explains the missing API key, and the port is only bound to `127.0.0.1`.
 
@@ -590,4 +592,4 @@ Both commands are safe to run repeatedly. The SQLite database persists on the na
 2. **Market data changes** (done) listed at the end of §6.
 3. **Database, portfolio and watchlist APIs** (done; see `backend/CLAUDE.md`), in parallel with the **frontend** (done; see `frontend/README.md`) built against the response shapes in §8.
 4. **Chat** (done), starting with mock mode.
-5. **Docker and E2E tests.**
+5. **Docker and E2E tests** (done).

@@ -25,17 +25,19 @@ Single Docker container serving everything on port 8080:
 
 ## Quick Start
 
+You need Docker with Docker Compose 2.24 or later. No setup or API key is needed to start:
+
 ```bash
-# Clone and configure
-cp .env.example .env
-# Add your OPENROUTER_API_KEY to .env
-
-# Start, then open http://localhost:8080
 docker compose up --build
+```
 
-# Stop (your data is kept)
+Then open http://localhost:8080. To stop it and keep your data:
+
+```bash
 docker compose down
 ```
+
+To use AI chat, copy `.env.example` to `.env`, add your [OpenRouter API key](https://openrouter.ai/keys), and start the app again.
 
 ### Running without Docker
 
@@ -53,10 +55,28 @@ Then open http://localhost:8080. To work on the frontend with live reload, see [
 
 | Variable | Required | Description |
 |---|---|---|
-| `OPENROUTER_API_KEY` | Yes | OpenRouter API key for AI chat |
+| `OPENROUTER_API_KEY` | For chat | OpenRouter API key for AI chat; everything else works without it |
 | `MASSIVE_API_KEY` | No | Massive (Polygon.io) key for real market data, Stocks Starter plan or higher; omit to use simulator |
 | `LLM_MOCK` | No | Set `true` for deterministic mock LLM responses (testing) |
 | `DB_PATH` | No | SQLite file location; defaults to `db/finally.db` |
+
+## Tests
+
+End-to-end tests, in a browser against a throwaway copy of the app. They don't touch your data, `.env` or ports, so they can run while the app is running:
+
+```bash
+docker compose -f test/docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from tests
+```
+
+Unit tests:
+
+```bash
+cd backend && uv run --extra dev pytest
+```
+
+```bash
+cd frontend && npm install && npm test
+```
 
 ## Project Structure
 

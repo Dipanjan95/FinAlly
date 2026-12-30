@@ -1,0 +1,28 @@
+# Runs the end-to-end tests against a throwaway copy of the app. It does not use .env,
+# the finally-data volume or any port on this computer, so it is safe to run at any time.
+name: finally-test
+
+services:
+  app:
+    build: ..
+    environment:
+      LLM_MOCK: "true"
+      MASSIVE_API_KEY: ""
+      OPENROUTER_API_KEY: ""
+    tmpfs:
+      - /app/db                 # a new database for every run
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3)"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  tests:
+    build: .
+    # Shares the app's network, so that the browser opens the app on localhost as users do.
+    # On any other http address, browsers turn off crypto.randomUUID, which trades need.
+    network_mode: "service:app"
+    ipc: host                   # Chromium needs more shared memory than Docker's default
+    depends_on:
+      app:
+        condition: service_healthy
