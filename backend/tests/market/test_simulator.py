@@ -1,5 +1,9 @@
 """Tests for GBMSimulator."""
 
+from unittest.mock import patch
+
+import pytest
+
 from app.market.seed_prices import SEED_PRICES
 from app.market.simulator import GBMSimulator
 
@@ -147,3 +151,12 @@ class TestGBMSimulator:
         """Test that the full default correlation matrix can be decomposed."""
         sim = GBMSimulator(tickers=list(SEED_PRICES))
         assert sim._cholesky.shape == (10, 10)
+
+    def test_random_events_do_not_drag_prices_down(self):
+        """Test that a rise then a fall of the same size cancel out exactly."""
+        sim = GBMSimulator(tickers=["AAPL"], dt=0, event_probability=1.0)  # Events only
+        with patch("app.market.simulator.random.choice", side_effect=[1, -1]):
+            with patch("app.market.simulator.random.uniform", return_value=0.05):
+                assert sim.step()["AAPL"] == 199.50
+                assert sim.step()["AAPL"] == 190.00
+        assert sim.get_price("AAPL") == pytest.approx(190.00)

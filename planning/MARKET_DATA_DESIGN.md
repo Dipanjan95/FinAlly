@@ -4,7 +4,7 @@ How to build the market data backend described in `PLAN.md` §6: one interface, 
 
 **Status.** Implemented in `backend/app/market/` (build step 2 in `PLAN.md` §13). §7 still has to be done, with the database and the FastAPI app. This document replaces `planning/archive/MARKET_DATA_DESIGN.md`. "Changed", "new" and "current code" below compare with the version before this design. If this document and `PLAN.md` disagree, `PLAN.md` wins.
 
-**How far the code here has been checked.** Every file in §§3-6 is shown complete. All 114 tests pass at 98% coverage, the real `massive` 2.2.0 client was run against a local HTTP server, and the stream was read through a real uvicorn process. Nothing has been run against the live Massive API, because that needs a paid key. Code in §7 marked *sketch* depends on the database module, which does not exist yet.
+**How far the code here has been checked.** Every file in §§3-6 is shown complete. All 115 tests pass at 98% coverage, the real `massive` 2.2.0 client was run against a local HTTP server, and the stream was read through a real uvicorn process. Nothing has been run against the live Massive API, because that needs a paid key. Code in §7 marked *sketch* depends on the database module, which does not exist yet.
 
 ## Contents
 
@@ -18,7 +18,7 @@ How to build the market data backend described in `PLAN.md` §6: one interface, 
 8. [Behavior when things go wrong](#8-behavior-when-things-go-wrong)
 9. [Tests](#9-tests)
 10. [Settings and build order](#10-settings-and-build-order)
-11. [Open questions](#11-open-questions)
+11. [Open question](#11-open-question)
 
 ---
 
@@ -45,7 +45,7 @@ These are not in `PLAN.md`. The first two stop real market data from working eve
 | **The Massive request goes to the wrong URL.** `SnapshotMarketType` is a plain `Enum`, and the client puts it straight into an f-string | The current code, run against a local server, requested `/v2/snapshot/locale/global/markets/SnapshotMarketType.STOCKS/tickers` | Pass `SnapshotMarketType.STOCKS.value` |
 | **The Massive client never times out.** It builds a `Timeout` but does not pass it to urllib3 | With a 1 second timeout and a server that never answers, the call was still blocked after 5 seconds. With the fix it failed after 1 second | Set the timeout on the connection pool |
 | A ticker removed while a poll is in flight comes back when the response arrives, and is then never removed | The response is written without checking what is still tracked | Skip tickers that are no longer tracked |
-| Simulated prices can reach $0.00 on a long-running app, and a saved 0 would stick after a restart | Simulating the random events alone, the median price falls to about 0.45x after a week and 0.04x after 30 days | Floor of $0.01 (and see §11) |
+| Random events pull simulated prices down on a long-running app. A price could reach $0.00, and a saved 0 would stick after a restart | A 5% rise then a 5% fall ends 0.25% lower. With about 170 events per ticker per day, the median price fell to about 0.45x after a week and 0.04x after 30 days | Make falls the exact reverse of rises, and add a floor of $0.01 |
 | `create_stream_router()` adds its route to one shared module-level router, so a second app or test also serves the first one's cache | `stream.py` | Create the router inside the function |
 | The server does not stop while a browser tab is open | uvicorn was still running 12 seconds after `SIGTERM`, and the shutdown code never ran. With a limit of 3 seconds it exited cleanly | `--timeout-graceful-shutdown 3` (§7) |
 
@@ -465,7 +465,7 @@ S(t+dt) = S(t) * exp((mu - sigma²/2) * dt + sigma * sqrt(dt) * Z)
 - `dt` is 0.5 seconds as a fraction of a trading year: `0.5 / (252 * 6.5 * 3600)`, about 8.5e-8.
 - `Z` is a standard normal draw, correlated between tickers. If `C` is the correlation matrix and `L = cholesky(C)`, then `L @ z` turns independent draws `z` into correlated ones.
 - One step moves AAPL ($190, sigma 0.22) by about 1 cent, so some steps leave the rounded price unchanged. This is why an event is sent after every step, not only after a price change.
-- Each ticker also has a 0.1% chance per step of a sudden 2-5% move. With 10 tickers that is about one every 50 seconds.
+- Each ticker also has a 0.1% chance per step of a sudden move: a 2-5% rise, or the fall that exactly reverses one (1.96-4.76%). With 10 tickers that is about one every 50 seconds. Equal and opposite moves cancel out, so events don't pull the median price up or down, though each price still wanders.
 
 A ticker starts from, in order: its saved price in `last_prices`, its seed price, or a random price from $50 to $300.
 
@@ -553,7 +553,7 @@ from .seed_prices import (
 
 logger = logging.getLogger(__name__)
 
-MIN_PRICE = 0.01  # Random events drag prices down over weeks; never let one reach zero
+MIN_PRICE = 0.01  # Prices wander over weeks of running; never let one reach zero
 
 
 class GBMSimulator:
@@ -638,13 +638,11 @@ class GBMSimulator:
             if random.random() < self._event_prob:
                 shock_magnitude = random.uniform(0.02, 0.05)
                 shock_sign = random.choice([-1, 1])
-                self._prices[ticker] *= 1 + shock_magnitude * shock_sign
-                logger.debug(
-                    "Random event on %s: %.1f%% %s",
-                    ticker,
-                    shock_magnitude * 100,
-                    "up" if shock_sign > 0 else "down",
-                )
+                # A fall is the exact reverse of a rise (/1.05, not *0.95), so that
+                # events don't pull prices down over time
+                shock = (1 + shock_magnitude) ** shock_sign
+                self._prices[ticker] *= shock
+                logger.debug("Random event on %s: %+.1f%%", ticker, (shock - 1) * 100)
 
             self._prices[ticker] = max(self._prices[ticker], MIN_PRICE)
             result[ticker] = round(self._prices[ticker], 2)
@@ -1338,7 +1336,7 @@ def last_price_rows(cache: PriceCache) -> list[tuple[str, float, str]]:
 |---|---|
 | `test_models.py` | Pass `reference_price` everywhere and check it in `to_dict()` |
 | `test_cache.py` | Add: the reference price defaults to the first price, can be set, and is kept; removal bumps the version; the feed is fresh at 60 seconds and stale at 61; an old price from a healthy feed is still fresh |
-| `test_simulator.py` | Add: starting prices beat seed prices; the price floor; all 10 default tickers can be correlated |
+| `test_simulator.py` | Add: starting prices beat seed prices; the price floor; a rise and an equal fall cancel out; all 10 default tickers can be correlated |
 | `test_simulator_source.py` | Add: resumes from saved prices; fresh straight after `start()`; a failing step does not count as success |
 | `test_massive.py` | Rewrite without `MagicMock` snapshots (below). The two tests for uppercasing and trimming move to `test_tickers.py` |
 | `test_factory.py` | None |
@@ -1607,7 +1605,6 @@ Build in this order, running the tests after each step:
 
 ---
 
-## 11. Open questions
+## 11. Open question
 
-1. **Should random events stop dragging prices down?** A 5% fall followed by a 5% rise ends 0.25% lower, and there are about 170 events per ticker per day. Prices now resume after a restart, so this builds up: the median price loses about 11% per day the app is running. The $0.01 floor only prevents the worst case. **Recommended:** make falls the exact reverse of rises by replacing the event line with `self._prices[ticker] *= (1 + shock_magnitude) ** shock_sign`. The median then stays level, and falls become 1.96-4.76% instead of 2-5%. The code above keeps the 2-5% that `PLAN.md` specifies.
-2. **Is one US-style ticker pattern enough?** `[A-Z]{1,5}(\.[A-Z]{1,2})?` accepts `BRK.B` but not symbols with lowercase letters, such as Massive's preferred shares (`BACpL`). `PLAN.md` asks for a pattern but does not define one.
+**Is one US-style ticker pattern enough?** `[A-Z]{1,5}(\.[A-Z]{1,2})?` accepts `BRK.B` but not symbols with lowercase letters, such as Massive's preferred shares (`BACpL`). `PLAN.md` asks for a pattern but does not define one.

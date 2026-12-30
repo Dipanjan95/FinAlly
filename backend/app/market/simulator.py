@@ -25,7 +25,7 @@ from .seed_prices import (
 
 logger = logging.getLogger(__name__)
 
-MIN_PRICE = 0.01  # Random events drag prices down over weeks; never let one reach zero
+MIN_PRICE = 0.01  # Prices wander over weeks of running; never let one reach zero
 
 
 class GBMSimulator:
@@ -110,13 +110,11 @@ class GBMSimulator:
             if random.random() < self._event_prob:
                 shock_magnitude = random.uniform(0.02, 0.05)
                 shock_sign = random.choice([-1, 1])
-                self._prices[ticker] *= 1 + shock_magnitude * shock_sign
-                logger.debug(
-                    "Random event on %s: %.1f%% %s",
-                    ticker,
-                    shock_magnitude * 100,
-                    "up" if shock_sign > 0 else "down",
-                )
+                # A fall is the exact reverse of a rise (/1.05, not *0.95), so that
+                # events don't pull prices down over time
+                shock = (1 + shock_magnitude) ** shock_sign
+                self._prices[ticker] *= shock
+                logger.debug("Random event on %s: %+.1f%%", ticker, (shock - 1) * 100)
 
             self._prices[ticker] = max(self._prices[ticker], MIN_PRICE)
             result[ticker] = round(self._prices[ticker], 2)

@@ -42,18 +42,18 @@ MarketDataSource (ABC)
 - **Strategy pattern** — both data sources implement the same ABC; downstream code is source-agnostic
 - **PriceCache as single point of truth** — producers write, consumers read; no direct coupling
 - **GBM with correlated moves** — Cholesky decomposition of sector-based correlation matrix; tech stocks correlate at 0.6, finance at 0.5, cross-sector at 0.3
-- **Random shock events** — ~0.1% chance per tick per ticker of a 2-5% move for visual drama
+- **Random shock events** — ~0.1% chance per tick per ticker of a 2-5% rise or the fall that reverses one, for visual drama
 - **SSE over WebSockets** — simpler, one-way push, universal browser support
 
 ## Test Suite
 
-**114 tests, all passing.** 8 test modules in `backend/tests/market/`. Overall coverage: 98%.
+**115 tests, all passing.** 8 test modules in `backend/tests/market/`. Overall coverage: 98%.
 
 | Module | Tests | Coverage |
 |--------|-------|----------|
 | test_models.py | 11 | models.py: 100% |
 | test_cache.py | 18 | cache.py: 100% |
-| test_simulator.py | 22 | simulator.py: 99% |
+| test_simulator.py | 23 | simulator.py: 99% |
 | test_simulator_source.py | 13 | (integration tests) |
 | test_factory.py | 7 | factory.py: 100% |
 | test_massive.py | 24 | massive_client.py: 96%, including the real client against a local server |

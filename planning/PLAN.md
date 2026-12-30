@@ -154,7 +154,7 @@ Both the simulator and the Massive client implement the same abstract interface.
 - Generates prices using geometric Brownian motion (GBM) with configurable drift and volatility per ticker
 - Updates at ~500ms intervals
 - Correlated moves across tickers (e.g., tech stocks move together)
-- Occasional random "events" — sudden 2-5% moves on a ticker for drama
+- Occasional random "events" — sudden moves on a ticker for drama: 2-5% rises, or falls that exactly reverse one (1.96-4.76%), so events don't pull prices down over time
 - Starts each ticker from its last saved price (`last_prices` table, §7) if there is one, so P&L doesn't jump after a restart; otherwise from realistic seed prices (e.g., AAPL ~$190, GOOGL ~$175, etc.), or a random $50-$300 for tickers with no seed
 - Runs as an in-process background task — no external dependencies
 
