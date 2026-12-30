@@ -212,3 +212,6 @@ db/finally.db*
 node_modules/
 .next/
 out/
+
+# FinAlly: built frontend, copied or linked here for the backend to serve
+backend/static

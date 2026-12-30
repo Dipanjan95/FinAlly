@@ -1,0 +1,134 @@
+@import "tailwindcss";
+@import "@fontsource-variable/archivo/wdth.css";
+
+@theme {
+  --color-*: initial;
+  --color-ground: #0d1117;
+  --color-panel: #121922;
+  --color-raised: #1c2632;
+  --color-line: #2b3746;
+  --color-ink: #e8edf2;
+  --color-muted: #97a5b5;
+
+  /* Each accent has one job */
+  --color-focus: #ecad0a; /* the ticker you're looking at */
+  --color-account: #209dd7; /* your portfolio, and links */
+  --color-submit: #753991; /* buttons that send something */
+  --color-submit-hover: #8a48a9;
+  --color-up: #26a69a; /* gains and losses, checked for colour-blind readers */
+  --color-down: #ef5350;
+
+  --font-sans: "Archivo Variable", system-ui, sans-serif;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-ground);
+  }
+
+  body {
+    font-size: 0.875rem;
+    line-height: 1.35;
+    color: var(--color-ink);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-account);
+    outline-offset: 1px;
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  /* Charts are focusable for keyboard use, but should not show a ring on click */
+  .recharts-surface:focus:not(:focus-visible) {
+    outline: none;
+  }
+}
+
+/* Panels are separated by the grid's own background showing through a 1px gap */
+@layer components {
+  .workspace {
+    display: grid;
+    gap: 1px;
+    background: var(--color-line);
+    grid-template: "chart" 26rem "watch" auto "heat" 16rem "value" 16rem "positions" auto / minmax(0, 1fr);
+  }
+
+  @media (min-width: 48rem) {
+    .workspace {
+      grid-template:
+        "chart chart" 28rem
+        "watch heat" 16rem
+        "watch value" 16rem
+        "positions positions" auto / minmax(0, 1fr) minmax(0, 1fr);
+    }
+  }
+
+  @media (min-width: 80rem) {
+    .workspace {
+      grid-template:
+        "watch chart chart chat" minmax(0, 1.5fr)
+        "watch heat value chat" minmax(0, 1fr)
+        "watch positions positions chat" minmax(0, 0.8fr) / 20rem minmax(0, 1fr) minmax(0, 1fr) auto;
+    }
+  }
+}
+
+@utility figures {
+  font-variant-numeric: tabular-nums;
+  font-stretch: 84%;
+}
+
+/* The highlight appears at once, then fades when the class is removed */
+@utility flash {
+  transition: background-color 500ms ease-out;
+}
+
+@utility flash-up {
+  background-color: color-mix(in srgb, var(--color-up) 45%, transparent);
+  transition: none;
+}
+
+@utility flash-down {
+  background-color: color-mix(in srgb, var(--color-down) 45%, transparent);
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flash {
+    transition: none;
+  }
+}
+
+@layer components {
+  .field {
+    height: 2rem;
+    padding: 0 0.6rem;
+    border: 1px solid var(--color-line);
+    border-radius: 0.125rem;
+    background: var(--color-ground);
+  }
+
+  .field::placeholder {
+    color: var(--color-muted);
+  }
+
+  .submit {
+    height: 2rem;
+    padding-inline: 0.8rem;
+    border-radius: 0.125rem;
+    background: var(--color-submit);
+    font-weight: 600;
+  }
+
+  .submit:hover:not(:disabled) {
+    background: var(--color-submit-hover);
+  }
+
+  .submit:disabled {
+    opacity: 0.5;
+  }
+}

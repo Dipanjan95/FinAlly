@@ -37,6 +37,18 @@ docker compose up --build
 docker compose down
 ```
 
+### Running without Docker
+
+You need [uv](https://docs.astral.sh/uv/) and Node 20.9 or later. Build the frontend once, link it to where the backend looks for it, and start the backend:
+
+```bash
+cd frontend && npm install && npm run build && cd ..
+ln -sfn ../frontend/out backend/static
+cd backend && uv run uvicorn app.main:app --port 8080 --timeout-graceful-shutdown 3
+```
+
+Then open http://localhost:8080. To work on the frontend with live reload, see [frontend/README.md](frontend/README.md).
+
 ## Environment Variables
 
 | Variable | Required | Description |
