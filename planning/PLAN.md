@@ -384,7 +384,7 @@ When the user sends a chat message, the backend:
 
 1. Loads the user's current portfolio context (cash, positions with P&L, watchlist with live prices, total portfolio value)
 2. Loads the last 20 messages from the `chat_messages` table, including the results of past actions
-3. Constructs a prompt with a system message, portfolio context, conversation history, and the user's new message
+3. Constructs a prompt with a system message, conversation history, portfolio context, and the user's new message (with the portfolio before the history, the LLM counted past trades twice)
 4. Calls the LLM via LiteLLM → OpenRouter, requesting structured output, using the cerebras-inference skill
 5. Parses the complete structured JSON response, then stores the user message and the reply with every action marked `pending`, so a retry can pick up where an interrupted request stopped (§8)
 6. Auto-executes any watchlist changes, then any trades, specified in the response (in that order, so "add PYPL and buy 5" works with the simulator). With Massive, a newly added ticker has no price until the next poll, so the add succeeds, the buy fails with the "no price yet" error, and the two results are shown separately
@@ -589,5 +589,5 @@ Both commands are safe to run repeatedly. The SQLite database persists on the na
 1. **Repo basics** (done): `.gitignore`, `.env.example`, `backend/.python-version` and `README.md`.
 2. **Market data changes** (done) listed at the end of §6.
 3. **Database, portfolio and watchlist APIs** (done; see `backend/CLAUDE.md`), in parallel with the **frontend** (done; see `frontend/README.md`) built against the response shapes in §8.
-4. **Chat**, starting with mock mode.
+4. **Chat** (done), starting with mock mode.
 5. **Docker and E2E tests.**

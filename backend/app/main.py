@@ -16,7 +16,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app import portfolio, watchlist
+from app import chat, portfolio, watchlist
 from app.context import AppContext, starting_prices, tracked_tickers
 from app.db import connect, database_path, initialize
 from app.db.database import PROJECT_ROOT
@@ -67,6 +67,7 @@ def create_app() -> FastAPI:
     app.include_router(create_stream_router(app.state.price_cache))
     app.include_router(portfolio.router)
     app.include_router(watchlist.router)
+    app.include_router(chat.router)
 
     @app.get("/api/health", tags=["system"])
     async def health() -> dict[str, str]:

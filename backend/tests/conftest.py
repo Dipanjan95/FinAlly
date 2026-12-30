@@ -20,6 +20,13 @@ def event_loop_policy():
     return asyncio.DefaultEventLoopPolicy()
 
 
+@pytest.fixture(autouse=True)
+def no_real_llm(monkeypatch):
+    """Make sure that no test can call the real LLM with the developer's key."""
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_MOCK", raising=False)
+
+
 class FakeSource(MarketDataSource):
     """A source whose prices only change when a test changes them.
 

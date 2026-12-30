@@ -25,15 +25,26 @@ Use one worker only. API docs are at `/docs`. The database is `db/finally.db` in
 | `app/db/` | Schema, seed data, `connect()`, `transaction()`, `iso()`, `last_prices` |
 | `app/watchlist/` | `add_ticker()`, `remove_ticker()`, `list_watchlist()` and routes |
 | `app/portfolio/` | `place_trade()`, `get_portfolio()`, snapshots, history and routes |
+| `app/chat/` | `send_message()` and routes, the prompt, and the LLM call |
 | `app/market/` | Prices (below) |
 
 ### Rules
 
 - **Routes are `async def`** and run on the event loop. The database connection and price source are not thread-safe.
 - **Never `await` inside `with transaction(conn)`.** That is what stops overlapping trades from spending the same cash.
-- **Trades go through `place_trade(ctx, trade_id, order)`**, from the API and from chat. It applies every rule in `PLAN.md` §8, and repeating a `trade_id` never trades twice. To save something in the same transaction as a trade, as chat must, call `execute_trade()` inside your own transaction, after the same checks that `place_trade()` makes.
+- **Trades go through `place_trade(ctx, trade_id, order)`**, from the API and from chat. It applies every rule in `PLAN.md` §8, and repeating a `trade_id` never trades twice. To save something in the same transaction as the trade, pass `on_filled`.
 - **Call `ctx.refresh_tracking()`** after changing the watchlist or positions outside these functions.
 - **Write times with `iso()`**, so that they sort correctly as text.
+
+## Chat
+
+`send_message()` saves the LLM's reply with every action `pending`, then runs the watchlist changes, then the trades. Each result is saved in the same transaction as its effect, so sending the same `request_id` again carries on from where it stopped.
+
+- `LLM_MOCK=true` gives fixed replies without an API key. Tests never call the real LLM: a fixture removes the key.
+- Every LLM failure becomes a normal reply with no actions (`app/chat/llm.py`).
+- **If you change the prompt, try it with the real model.** The current portfolio must come after the conversation history. Placed before it, the model counted earlier trades twice.
+
+## Tests
 
 In tests, use the `ctx` fixture for services and `client` for the API (`tests/conftest.py`). Both use a temporary database and fixed prices of $100.
 

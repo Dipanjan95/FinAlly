@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
+from collections.abc import Callable
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Literal
 
@@ -33,11 +34,19 @@ class Trade(Order):
     executed_at: str
 
 
-async def place_trade(ctx: AppContext, trade_id: str, order: Order) -> Trade:
+async def place_trade(
+    ctx: AppContext,
+    trade_id: str,
+    order: Order,
+    on_filled: Callable[[Trade], None] | None = None,
+) -> Trade:
     """Fill an order at the current price. Repeating a trade_id never trades twice.
 
     Raises ApiError if the order can't be filled, which changes no cash, position or
     trade history. The ticker still joins the watchlist if the order itself was valid.
+
+    on_filled runs in the same transaction as a new trade, so whatever it writes is
+    saved if and only if the trade is.
     """
     order = order.model_copy(update={"ticker": parse_ticker(order.ticker)})
     check_quantity(order.quantity)
@@ -53,7 +62,10 @@ async def place_trade(ctx: AppContext, trade_id: str, order: Order) -> Trade:
     await add_ticker(ctx, order.ticker)
 
     with transaction(ctx.conn):
-        return execute_trade(ctx.conn, ctx.cache, trade_id, order)
+        trade = execute_trade(ctx.conn, ctx.cache, trade_id, order)
+        if on_filled:
+            on_filled(trade)
+    return trade
 
 
 def check_quantity(quantity: float) -> None:

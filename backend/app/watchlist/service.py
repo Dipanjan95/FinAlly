@@ -1,4 +1,4 @@
-"""Watchlist operations, shared by the API and (later) chat."""
+"""Watchlist operations, shared by the API and chat."""
 
 from __future__ import annotations
 
@@ -31,12 +31,22 @@ def list_watchlist(conn: sqlite3.Connection) -> list[WatchlistEntry]:
     return [WatchlistEntry(**row) for row in rows]
 
 
+def insert_ticker(conn: sqlite3.Connection, ticker: str) -> None:
+    """Add a valid ticker if it isn't there. Refresh tracking after committing."""
+    conn.execute(
+        "INSERT OR IGNORE INTO watchlist (ticker, added_at) VALUES (?, ?)", (ticker, iso())
+    )
+
+
+def delete_ticker(conn: sqlite3.Connection, ticker: str) -> None:
+    """Remove a ticker if it is there. Refresh tracking after committing."""
+    conn.execute("DELETE FROM watchlist WHERE ticker = ?", (ticker,))
+
+
 async def add_ticker(ctx: AppContext, raw_ticker: str) -> WatchlistEntry:
     """Add a ticker and start tracking it. Returns the existing entry if there is one."""
     ticker = parse_ticker(raw_ticker)
-    ctx.conn.execute(
-        "INSERT OR IGNORE INTO watchlist (ticker, added_at) VALUES (?, ?)", (ticker, iso())
-    )
+    insert_ticker(ctx.conn, ticker)
     await ctx.refresh_tracking()
     row = ctx.conn.execute(
         "SELECT ticker, added_at FROM watchlist WHERE ticker = ?", (ticker,)
@@ -47,5 +57,5 @@ async def add_ticker(ctx: AppContext, raw_ticker: str) -> WatchlistEntry:
 async def remove_ticker(ctx: AppContext, raw_ticker: str) -> None:
     """Remove a ticker if present. It stays tracked while there is a position in it."""
     ticker = parse_ticker(raw_ticker)
-    ctx.conn.execute("DELETE FROM watchlist WHERE ticker = ?", (ticker,))
+    delete_ticker(ctx.conn, ticker)
     await ctx.refresh_tracking()

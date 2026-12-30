@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -17,6 +18,8 @@ class AppContext:
     conn: sqlite3.Connection
     cache: PriceCache
     source: MarketDataSource
+    # Chat messages are answered one at a time
+    chat_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     async def refresh_tracking(self) -> None:
         """Track the tickers the database says to. Call after changing the watchlist."""
