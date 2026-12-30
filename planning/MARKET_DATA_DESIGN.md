@@ -45,7 +45,7 @@ These are not in `PLAN.md`. The first two stop real market data from working eve
 | **The Massive request goes to the wrong URL.** `SnapshotMarketType` is a plain `Enum`, and the client puts it straight into an f-string | The current code, run against a local server, requested `/v2/snapshot/locale/global/markets/SnapshotMarketType.STOCKS/tickers` | Pass `SnapshotMarketType.STOCKS.value` |
 | **The Massive client never times out.** It builds a `Timeout` but does not pass it to urllib3 | With a 1 second timeout and a server that never answers, the call was still blocked after 5 seconds. With the fix it failed after 1 second | Set the timeout on the connection pool |
 | A ticker removed while a poll is in flight comes back when the response arrives, and is then never removed | The response is written without checking what is still tracked | Skip tickers that are no longer tracked |
-| Random events pull simulated prices down on a long-running app. A price could reach $0.00, and a saved 0 would stick after a restart | A 5% rise then a 5% fall ends 0.25% lower. With about 170 events per ticker per day, the median price fell to about 0.45x after a week and 0.04x after 30 days | Make falls the exact reverse of rises, and add a floor of $0.01 |
+| Random events pull simulated prices down on a long-running app. A price could reach $0.00, and a saved 0 would stick after a restart | A 5% rise then a 5% fall ends 0.25% lower. At the original rate of about 170 events per ticker per day, the median price fell to about 0.45x after a week and 0.04x after 30 days | Make falls the exact reverse of rises, and add a floor of $0.01 |
 | `create_stream_router()` adds its route to one shared module-level router, so a second app or test also serves the first one's cache | `stream.py` | Create the router inside the function |
 | The server does not stop while a browser tab is open | uvicorn was still running 12 seconds after `SIGTERM`, and the shutdown code never ran. With a limit of 3 seconds it exited cleanly | `--timeout-graceful-shutdown 3` (§7) |
 
@@ -465,7 +465,7 @@ S(t+dt) = S(t) * exp((mu - sigma²/2) * dt + sigma * sqrt(dt) * Z)
 - `dt` is 0.5 seconds as a fraction of a trading year: `0.5 / (252 * 6.5 * 3600)`, about 8.5e-8.
 - `Z` is a standard normal draw, correlated between tickers. If `C` is the correlation matrix and `L = cholesky(C)`, then `L @ z` turns independent draws `z` into correlated ones.
 - One step moves AAPL ($190, sigma 0.22) by about 1 cent, so some steps leave the rounded price unchanged. This is why an event is sent after every step, not only after a price change.
-- Each ticker also has a 0.1% chance per step of a sudden move: a 2-5% rise, or the fall that exactly reverses one (1.96-4.76%). With 10 tickers that is about one every 50 seconds. Equal and opposite moves cancel out, so events don't pull the median price up or down, though each price still wanders.
+- Each ticker also has a 0.01% chance per step of a sudden move: a 2-5% rise, or the fall that exactly reverses one (1.96-4.76%). With 10 tickers that is about one every 8 minutes. Equal and opposite moves cancel out, so events don't pull the median price up or down, though each price still wanders. The chance is this low because the app can run for days and prices carry over restarts: at 0.1%, 1 in 10 prices ended a week below 0.12x or above 7.7x its start. For a livelier short demo, pass a higher `event_probability`, as `market_data_demo.py` does.
 
 A ticker starts from, in order: its saved price in `last_prices`, its seed price, or a random price from $50 to $300.
 
@@ -582,7 +582,7 @@ class GBMSimulator:
         self,
         tickers: list[str],
         dt: float = DEFAULT_DT,
-        event_probability: float = 0.001,
+        event_probability: float = 0.0001,
         start_prices: Mapping[str, float] | None = None,
     ) -> None:
         self._dt = dt
@@ -633,8 +633,8 @@ class GBMSimulator:
             diffusion = sigma * math.sqrt(self._dt) * z_correlated[i]
             self._prices[ticker] *= math.exp(drift + diffusion)
 
-            # Random event: ~0.1% chance per tick per ticker
-            # With 10 tickers at 2 ticks/sec, expect an event ~every 50 seconds
+            # Random event: 0.01% chance per tick per ticker
+            # With 10 tickers at 2 ticks/sec, expect an event ~every 8 minutes
             if random.random() < self._event_prob:
                 shock_magnitude = random.uniform(0.02, 0.05)
                 shock_sign = random.choice([-1, 1])
@@ -745,7 +745,7 @@ class SimulatorDataSource(MarketDataSource):
         self,
         price_cache: PriceCache,
         update_interval: float = 0.5,
-        event_probability: float = 0.001,
+        event_probability: float = 0.0001,
     ) -> None:
         self._cache = price_cache
         self._interval = update_interval
@@ -1587,7 +1587,7 @@ cd backend && uv run --extra dev ruff check app/ tests/
 |---|---|---|
 | `MASSIVE_API_KEY` | Environment | Empty, which selects the simulator |
 | `update_interval` | `SimulatorDataSource` | 0.5 s |
-| `event_probability` | `SimulatorDataSource` | 0.001 per ticker per step |
+| `event_probability` | `SimulatorDataSource` | 0.0001 per ticker per step |
 | `poll_interval` | `MassiveDataSource` | 15 s (2-15 is reasonable) |
 | Connect and read timeouts | `create_client` | 5 s and 10 s |
 | `MAX_FEED_AGE` | `cache.py` | 60 s |

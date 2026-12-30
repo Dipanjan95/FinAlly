@@ -54,7 +54,7 @@ class GBMSimulator:
         self,
         tickers: list[str],
         dt: float = DEFAULT_DT,
-        event_probability: float = 0.001,
+        event_probability: float = 0.0001,
         start_prices: Mapping[str, float] | None = None,
     ) -> None:
         self._dt = dt
@@ -105,8 +105,8 @@ class GBMSimulator:
             diffusion = sigma * math.sqrt(self._dt) * z_correlated[i]
             self._prices[ticker] *= math.exp(drift + diffusion)
 
-            # Random event: ~0.1% chance per tick per ticker
-            # With 10 tickers at 2 ticks/sec, expect an event ~every 50 seconds
+            # Random event: 0.01% chance per tick per ticker
+            # With 10 tickers at 2 ticks/sec, expect an event ~every 8 minutes
             if random.random() < self._event_prob:
                 shock_magnitude = random.uniform(0.02, 0.05)
                 shock_sign = random.choice([-1, 1])
@@ -217,7 +217,7 @@ class SimulatorDataSource(MarketDataSource):
         self,
         price_cache: PriceCache,
         update_interval: float = 0.5,
-        event_probability: float = 0.001,
+        event_probability: float = 0.0001,
     ) -> None:
         self._cache = price_cache
         self._interval = update_interval
