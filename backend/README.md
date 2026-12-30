@@ -12,6 +12,7 @@ FastAPI backend for the FinAlly AI Trading Workstation.
     - `simulator.py` - GBM-based market simulator
     - `massive_client.py` - Massive/Polygon.io API client
     - `factory.py` - Data source factory
+    - `tickers.py` - Ticker validation and tracked ticker syncing
     - `stream.py` - SSE streaming endpoint
     - `seed_prices.py` - Default ticker prices and parameters
 

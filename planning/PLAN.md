@@ -216,17 +216,17 @@ Both the simulator and the Massive client implement the same abstract interface.
 - `timestamp` is Unix seconds. `change`, `change_percent` and `direction` compare with the previous update, not the day; daily change % is calculated from `reference_price`
 - Client handles reconnection automatically (EventSource has built-in retry)
 
-### Changes Needed to the Existing Code
+### Changes Made to the First Version (done)
 
-The market data component is complete, but these decisions came later and still need to be added:
+These decisions came after the market data component was first built. They are now implemented, along with other fixes listed in `planning/MARKET_DATA_DESIGN.md` §1:
 
 - Accept starting prices in `start()` and `add_ticker()`, so the simulator can resume from `last_prices`
 - Add `reference_price` to `PriceUpdate`, the cache and the SSE payload
 - Record the time of the last successful feed update in the cache, and bump the cache version on every successful poll and on ticker removal
-- Send `{}` from the SSE stream when nothing is tracked; the current code skips empty snapshots
-- Fix last trades in `MassiveDataSource`. It reads `last_trade.timestamp`, which the `massive` client does not have, so with a real key every ticker is skipped and no prices appear. Use the fields and units in the table above
+- Send `{}` from the SSE stream when nothing is tracked; the first version skipped empty snapshots
+- Fix last trades in `MassiveDataSource`. It read `last_trade.timestamp`, which the `massive` client does not have, so every ticker was skipped. Use the fields and units in the table above
 - Fall back to the minute and day bars in `MassiveDataSource` when there is no last trade
-- Build the Massive test data with the client's own `TickerSnapshot.from_dict()` and API-shaped JSON. The current tests use `MagicMock`, which accepts any field name and hides the bug above
+- Build the Massive test data with the client's own `TickerSnapshot.from_dict()` and API-shaped JSON. The first tests used `MagicMock`, which accepts any field name and hid the bug above
 
 ---
 
@@ -587,7 +587,7 @@ Both commands are safe to run repeatedly. The SQLite database persists on the na
 ## 13. Build Order
 
 1. **Repo basics** (done): `.gitignore`, `.env.example`, `backend/.python-version` and `README.md`.
-2. **Market data changes** listed at the end of §6.
+2. **Market data changes** (done) listed at the end of §6.
 3. **Database, portfolio and watchlist APIs**, in parallel with the **frontend** built against the response shapes in §8.
 4. **Chat**, starting with mock mode.
 5. **Docker and E2E tests.**

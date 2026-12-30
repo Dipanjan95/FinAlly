@@ -129,3 +129,21 @@ class TestGBMSimulator:
         if '.' in price_str:
             decimal_part = price_str.split('.')[1]
             assert len(decimal_part) <= 2
+
+    def test_start_prices_override_seeds(self):
+        """Test that saved prices win over seed prices."""
+        sim = GBMSimulator(tickers=["AAPL", "GOOGL"], start_prices={"AAPL": 201.5})
+        assert sim.get_price("AAPL") == 201.5
+        assert sim.get_price("GOOGL") == SEED_PRICES["GOOGL"]
+        sim.add_ticker("PYPL", start_price=61.5)
+        assert sim.get_price("PYPL") == 61.5
+
+    def test_price_never_reaches_zero(self):
+        """Test the price floor, which stops a saved price of 0 sticking forever."""
+        sim = GBMSimulator(tickers=["AAPL"], start_prices={"AAPL": 0.01}, event_probability=1.0)
+        assert all(sim.step()["AAPL"] >= 0.01 for _ in range(1000))
+
+    def test_all_default_tickers_are_correlated(self):
+        """Test that the full default correlation matrix can be decomposed."""
+        sim = GBMSimulator(tickers=list(SEED_PRICES))
+        assert sim._cholesky.shape == (10, 10)

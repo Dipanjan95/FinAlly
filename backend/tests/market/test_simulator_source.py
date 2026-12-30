@@ -1,6 +1,7 @@
 """Integration tests for SimulatorDataSource."""
 
 import asyncio
+from unittest.mock import patch
 
 import pytest
 
@@ -135,4 +136,36 @@ class TestSimulatorDataSource:
 
         # Just verify it starts and stops cleanly
         await asyncio.sleep(0.2)
+        await source.stop()
+
+    async def test_resumes_from_start_prices(self):
+        """Test that saved prices seed both the price and the reference price."""
+        cache = PriceCache()
+        source = SimulatorDataSource(price_cache=cache, update_interval=60.0)
+        await source.start(["AAPL"], start_prices={"AAPL": 201.50})
+        await source.add_ticker("PYPL", start_price=61.50)
+
+        assert cache.get("AAPL").reference_price == 201.50
+        assert cache.get_price("PYPL") == 61.50
+        await source.stop()
+
+    async def test_feed_is_fresh_after_start(self):
+        """Test that trades can fill as soon as start() returns, even with no tickers."""
+        cache = PriceCache()
+        source = SimulatorDataSource(price_cache=cache, update_interval=60.0)
+        await source.start([])
+        assert cache.is_feed_fresh()
+        await source.stop()
+
+    async def test_failing_step_does_not_mark_success(self):
+        """Test that errors are survived but leave the feed to go stale."""
+        cache = PriceCache()
+        source = SimulatorDataSource(price_cache=cache, update_interval=0.01)
+        await source.start(["AAPL"])
+        with patch.object(source._sim, "step", side_effect=RuntimeError("boom")):
+            version = cache.version
+            await asyncio.sleep(0.05)
+            assert cache.version == version
+        await asyncio.sleep(0.05)
+        assert cache.version > version  # Recovered
         await source.stop()

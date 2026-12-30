@@ -2,9 +2,9 @@
 
 How to build the market data backend described in `PLAN.md` §6: one interface, two sources (simulator and Massive API), a shared price cache, and the SSE stream.
 
-**Status.** The code in `backend/app/market/` already implements an earlier version of this design. This document is the target: it covers build step 2 in `PLAN.md` §13 and replaces `planning/archive/MARKET_DATA_DESIGN.md`. If this document and `PLAN.md` disagree, `PLAN.md` wins.
+**Status.** Implemented in `backend/app/market/` (build step 2 in `PLAN.md` §13). §7 still has to be done, with the database and the FastAPI app. This document replaces `planning/archive/MARKET_DATA_DESIGN.md`. "Changed", "new" and "current code" below compare with the version before this design. If this document and `PLAN.md` disagree, `PLAN.md` wins.
 
-**How far the code here has been checked.** Every file in §§3-6 is shown complete. They were run together in a scratch copy of the backend: 114 tests passed at 98% coverage, the real `massive` 2.2.0 client was run against a local HTTP server, and the stream was read through a real uvicorn process. Nothing has been run against the live Massive API, because that needs a paid key. Code in §7 marked *sketch* depends on the database module, which does not exist yet.
+**How far the code here has been checked.** Every file in §§3-6 is shown complete. All 114 tests pass at 98% coverage, the real `massive` 2.2.0 client was run against a local HTTP server, and the stream was read through a real uvicorn process. Nothing has been run against the live Massive API, because that needs a paid key. Code in §7 marked *sketch* depends on the database module, which does not exist yet.
 
 ## Contents
 
