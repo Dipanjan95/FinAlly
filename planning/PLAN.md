@@ -154,7 +154,7 @@ Both the simulator and the Massive client implement the same abstract interface.
 - Generates prices using geometric Brownian motion (GBM) with configurable drift and volatility per ticker
 - Updates at ~500ms intervals
 - Correlated moves across tickers (e.g., tech stocks move together)
-- Occasional random "events" — sudden 2-5% moves on a ticker for drama
+- Occasional random "events" — sudden moves on a ticker for drama: 2-5% rises, or falls that exactly reverse one (1.96-4.76%), so events don't pull prices down over time
 - Starts each ticker from its last saved price (`last_prices` table, §7) if there is one, so P&L doesn't jump after a restart; otherwise from realistic seed prices (e.g., AAPL ~$190, GOOGL ~$175, etc.), or a random $50-$300 for tickers with no seed
 - Runs as an in-process background task — no external dependencies
 
@@ -216,17 +216,17 @@ Both the simulator and the Massive client implement the same abstract interface.
 - `timestamp` is Unix seconds. `change`, `change_percent` and `direction` compare with the previous update, not the day; daily change % is calculated from `reference_price`
 - Client handles reconnection automatically (EventSource has built-in retry)
 
-### Changes Needed to the Existing Code
+### Changes Made to the First Version (done)
 
-The market data component is complete, but these decisions came later and still need to be added:
+These decisions came after the market data component was first built. They are now implemented, along with other fixes listed in `planning/MARKET_DATA_DESIGN.md` §1:
 
 - Accept starting prices in `start()` and `add_ticker()`, so the simulator can resume from `last_prices`
 - Add `reference_price` to `PriceUpdate`, the cache and the SSE payload
 - Record the time of the last successful feed update in the cache, and bump the cache version on every successful poll and on ticker removal
-- Send `{}` from the SSE stream when nothing is tracked; the current code skips empty snapshots
-- Fix last trades in `MassiveDataSource`. It reads `last_trade.timestamp`, which the `massive` client does not have, so with a real key every ticker is skipped and no prices appear. Use the fields and units in the table above
+- Send `{}` from the SSE stream when nothing is tracked; the first version skipped empty snapshots
+- Fix last trades in `MassiveDataSource`. It read `last_trade.timestamp`, which the `massive` client does not have, so every ticker was skipped. Use the fields and units in the table above
 - Fall back to the minute and day bars in `MassiveDataSource` when there is no last trade
-- Build the Massive test data with the client's own `TickerSnapshot.from_dict()` and API-shaped JSON. The current tests use `MagicMock`, which accepts any field name and hides the bug above
+- Build the Massive test data with the client's own `TickerSnapshot.from_dict()` and API-shaped JSON. The first tests used `MagicMock`, which accepts any field name and hid the bug above
 
 ---
 
@@ -384,7 +384,7 @@ When the user sends a chat message, the backend:
 
 1. Loads the user's current portfolio context (cash, positions with P&L, watchlist with live prices, total portfolio value)
 2. Loads the last 20 messages from the `chat_messages` table, including the results of past actions
-3. Constructs a prompt with a system message, portfolio context, conversation history, and the user's new message
+3. Constructs a prompt with a system message, conversation history, portfolio context, and the user's new message (with the portfolio before the history, the LLM counted past trades twice)
 4. Calls the LLM via LiteLLM → OpenRouter, requesting structured output, using the cerebras-inference skill
 5. Parses the complete structured JSON response, then stores the user message and the reply with every action marked `pending`, so a retry can pick up where an interrupted request stopped (§8)
 6. Auto-executes any watchlist changes, then any trades, specified in the response (in that order, so "add PYPL and buy 5" works with the simulator). With Massive, a newly added ticker has no price until the next poll, so the add succeeds, the buy fails with the "no price yet" error, and the two results are shown separately
@@ -494,7 +494,7 @@ The frontend is a single-page application with a dense, terminal-inspired layout
 ```
 Stage 1: Node 20 slim
   - Copy frontend/
-  - npm install && npm run build (produces static export)
+  - npm ci && npm run build (produces static export)
 
 Stage 2: Python 3.12 slim
   - Install uv
@@ -503,7 +503,8 @@ Stage 2: Python 3.12 slim
   - Copy frontend build output into a static/ directory
   - Expose port 8080
   - Set DB_PATH=/app/db/finally.db
-  - CMD: uvicorn serving FastAPI app on 0.0.0.0:8080
+  - CMD: uvicorn serving FastAPI app on 0.0.0.0:8080, with a 3 second graceful
+    shutdown limit (otherwise an open browser tab stops it from exiting)
 ```
 
 FastAPI serves the static frontend files and all API routes on port 8080.
@@ -573,6 +574,7 @@ Both commands are safe to run repeatedly. The SQLite database persists on the na
 - It sets `LLM_MOCK=true` for speed and determinism, and an empty `MASSIVE_API_KEY` so the simulator is always used. It does not load `.env`
 - It never uses the `finally-data` volume. The database is on a `tmpfs` mount, so each run starts fresh
 - It publishes no host ports, so it can run while the app is running
+- The Playwright container shares the app container's network and opens the app on `localhost`. On any other `http` address browsers turn off `crypto.randomUUID`, which the frontend needs for request IDs
 
 **Smoke test**: separately, run `docker compose up --build` from a fresh checkout with no `.env`, using a different project name, volume name and host port if the app is already in use. Check that ten simulated prices and the $10,000 balance appear, chat explains the missing API key, and the port is only bound to `127.0.0.1`.
 
@@ -587,7 +589,7 @@ Both commands are safe to run repeatedly. The SQLite database persists on the na
 ## 13. Build Order
 
 1. **Repo basics** (done): `.gitignore`, `.env.example`, `backend/.python-version` and `README.md`.
-2. **Market data changes** listed at the end of §6.
-3. **Database, portfolio and watchlist APIs**, in parallel with the **frontend** built against the response shapes in §8.
-4. **Chat**, starting with mock mode.
-5. **Docker and E2E tests.**
+2. **Market data changes** (done) listed at the end of §6.
+3. **Database, portfolio and watchlist APIs** (done; see `backend/CLAUDE.md`), in parallel with the **frontend** (done; see `frontend/README.md`) built against the response shapes in §8.
+4. **Chat** (done), starting with mock mode.
+5. **Docker and E2E tests** (done).

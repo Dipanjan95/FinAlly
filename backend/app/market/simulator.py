@@ -6,6 +6,7 @@ import asyncio
 import logging
 import math
 import random
+from collections.abc import Mapping
 
 import numpy as np
 
@@ -23,6 +24,8 @@ from .seed_prices import (
 )
 
 logger = logging.getLogger(__name__)
+
+MIN_PRICE = 0.01  # Prices wander over weeks of running; never let one reach zero
 
 
 class GBMSimulator:
@@ -51,7 +54,8 @@ class GBMSimulator:
         self,
         tickers: list[str],
         dt: float = DEFAULT_DT,
-        event_probability: float = 0.001,
+        event_probability: float = 0.0001,
+        start_prices: Mapping[str, float] | None = None,
     ) -> None:
         self._dt = dt
         self._event_prob = event_probability
@@ -65,8 +69,9 @@ class GBMSimulator:
         self._cholesky: np.ndarray | None = None
 
         # Initialize all starting tickers
+        start_prices = start_prices or {}
         for ticker in tickers:
-            self._add_ticker_internal(ticker)
+            self._add_ticker_internal(ticker, start_prices.get(ticker))
         self._rebuild_cholesky()
 
     # --- Public API ---
@@ -100,28 +105,27 @@ class GBMSimulator:
             diffusion = sigma * math.sqrt(self._dt) * z_correlated[i]
             self._prices[ticker] *= math.exp(drift + diffusion)
 
-            # Random event: ~0.1% chance per tick per ticker
-            # With 10 tickers at 2 ticks/sec, expect an event ~every 50 seconds
+            # Random event: 0.01% chance per tick per ticker
+            # With 10 tickers at 2 ticks/sec, expect an event ~every 8 minutes
             if random.random() < self._event_prob:
                 shock_magnitude = random.uniform(0.02, 0.05)
                 shock_sign = random.choice([-1, 1])
-                self._prices[ticker] *= 1 + shock_magnitude * shock_sign
-                logger.debug(
-                    "Random event on %s: %.1f%% %s",
-                    ticker,
-                    shock_magnitude * 100,
-                    "up" if shock_sign > 0 else "down",
-                )
+                # A fall is the exact reverse of a rise (/1.05, not *0.95), so that
+                # events don't pull prices down over time
+                shock = (1 + shock_magnitude) ** shock_sign
+                self._prices[ticker] *= shock
+                logger.debug("Random event on %s: %+.1f%%", ticker, (shock - 1) * 100)
 
+            self._prices[ticker] = max(self._prices[ticker], MIN_PRICE)
             result[ticker] = round(self._prices[ticker], 2)
 
         return result
 
-    def add_ticker(self, ticker: str) -> None:
+    def add_ticker(self, ticker: str, start_price: float | None = None) -> None:
         """Add a ticker to the simulation. Rebuilds the correlation matrix."""
         if ticker in self._prices:
             return
-        self._add_ticker_internal(ticker)
+        self._add_ticker_internal(ticker, start_price)
         self._rebuild_cholesky()
 
     def remove_ticker(self, ticker: str) -> None:
@@ -143,12 +147,17 @@ class GBMSimulator:
 
     # --- Internals ---
 
-    def _add_ticker_internal(self, ticker: str) -> None:
-        """Add a ticker without rebuilding Cholesky (for batch initialization)."""
+    def _add_ticker_internal(self, ticker: str, start_price: float | None) -> None:
+        """Add a ticker without rebuilding Cholesky (for batch initialization).
+
+        Starts from start_price if given, else the seed price, else a random price.
+        """
         if ticker in self._prices:
             return
+        if start_price is None:
+            start_price = SEED_PRICES.get(ticker, random.uniform(50.0, 300.0))
         self._tickers.append(ticker)
-        self._prices[ticker] = SEED_PRICES.get(ticker, random.uniform(50.0, 300.0))
+        self._prices[ticker] = start_price
         self._params[ticker] = TICKER_PARAMS.get(ticker, dict(DEFAULT_PARAMS))
 
     def _rebuild_cholesky(self) -> None:
@@ -208,7 +217,7 @@ class SimulatorDataSource(MarketDataSource):
         self,
         price_cache: PriceCache,
         update_interval: float = 0.5,
-        event_probability: float = 0.001,
+        event_probability: float = 0.0001,
     ) -> None:
         self._cache = price_cache
         self._interval = update_interval
@@ -216,16 +225,19 @@ class SimulatorDataSource(MarketDataSource):
         self._sim: GBMSimulator | None = None
         self._task: asyncio.Task | None = None
 
-    async def start(self, tickers: list[str]) -> None:
+    async def start(
+        self, tickers: list[str], start_prices: Mapping[str, float] | None = None
+    ) -> None:
         self._sim = GBMSimulator(
             tickers=tickers,
             event_probability=self._event_prob,
+            start_prices=start_prices,
         )
-        # Seed the cache with initial prices so SSE has data immediately
-        for ticker in tickers:
-            price = self._sim.get_price(ticker)
-            if price is not None:
-                self._cache.update(ticker=ticker, price=price)
+        # Seed the cache with initial prices so SSE has data immediately. The
+        # first price also becomes the reference price for daily change %.
+        for ticker in self._sim.get_tickers():
+            self._cache.update(ticker=ticker, price=self._sim.get_price(ticker))
+        self._cache.mark_feed_success()
         self._task = asyncio.create_task(self._run_loop(), name="simulator-loop")
         logger.info("Simulator started with %d tickers", len(tickers))
 
@@ -239,14 +251,13 @@ class SimulatorDataSource(MarketDataSource):
         self._task = None
         logger.info("Simulator stopped")
 
-    async def add_ticker(self, ticker: str) -> None:
-        if self._sim:
-            self._sim.add_ticker(ticker)
-            # Seed cache immediately so the ticker has a price right away
-            price = self._sim.get_price(ticker)
-            if price is not None:
-                self._cache.update(ticker=ticker, price=price)
-            logger.info("Simulator: added ticker %s", ticker)
+    async def add_ticker(self, ticker: str, start_price: float | None = None) -> None:
+        if self._sim is None or ticker in self._sim.get_tickers():
+            return
+        self._sim.add_ticker(ticker, start_price)
+        # Seed cache immediately so the ticker has a price right away
+        self._cache.update(ticker=ticker, price=self._sim.get_price(ticker))
+        logger.info("Simulator: added ticker %s", ticker)
 
     async def remove_ticker(self, ticker: str) -> None:
         if self._sim:
@@ -265,6 +276,7 @@ class SimulatorDataSource(MarketDataSource):
                     prices = self._sim.step()
                     for ticker, price in prices.items():
                         self._cache.update(ticker=ticker, price=price)
+                    self._cache.mark_feed_success()
             except Exception:
                 logger.exception("Simulator step failed")
             await asyncio.sleep(self._interval)

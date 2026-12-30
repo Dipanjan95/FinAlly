@@ -1,5 +1,9 @@
 """Tests for GBMSimulator."""
 
+from unittest.mock import patch
+
+import pytest
+
 from app.market.seed_prices import SEED_PRICES
 from app.market.simulator import GBMSimulator
 
@@ -129,3 +133,30 @@ class TestGBMSimulator:
         if '.' in price_str:
             decimal_part = price_str.split('.')[1]
             assert len(decimal_part) <= 2
+
+    def test_start_prices_override_seeds(self):
+        """Test that saved prices win over seed prices."""
+        sim = GBMSimulator(tickers=["AAPL", "GOOGL"], start_prices={"AAPL": 201.5})
+        assert sim.get_price("AAPL") == 201.5
+        assert sim.get_price("GOOGL") == SEED_PRICES["GOOGL"]
+        sim.add_ticker("PYPL", start_price=61.5)
+        assert sim.get_price("PYPL") == 61.5
+
+    def test_price_never_reaches_zero(self):
+        """Test the price floor, which stops a saved price of 0 sticking forever."""
+        sim = GBMSimulator(tickers=["AAPL"], start_prices={"AAPL": 0.01}, event_probability=1.0)
+        assert all(sim.step()["AAPL"] >= 0.01 for _ in range(1000))
+
+    def test_all_default_tickers_are_correlated(self):
+        """Test that the full default correlation matrix can be decomposed."""
+        sim = GBMSimulator(tickers=list(SEED_PRICES))
+        assert sim._cholesky.shape == (10, 10)
+
+    def test_random_events_do_not_drag_prices_down(self):
+        """Test that a rise then a fall of the same size cancel out exactly."""
+        sim = GBMSimulator(tickers=["AAPL"], dt=0, event_probability=1.0)  # Events only
+        with patch("app.market.simulator.random.choice", side_effect=[1, -1]):
+            with patch("app.market.simulator.random.uniform", return_value=0.05):
+                assert sim.step()["AAPL"] == 199.50
+                assert sim.step()["AAPL"] == 190.00
+        assert sim.get_price("AAPL") == pytest.approx(190.00)

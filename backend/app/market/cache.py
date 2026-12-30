@@ -7,6 +7,8 @@ from threading import Lock
 
 from .models import PriceUpdate
 
+MAX_FEED_AGE = 60.0  # Seconds since the last feed success before trades are refused
+
 
 class PriceCache:
     """Thread-safe in-memory cache of the latest price for each ticker.
@@ -18,24 +20,32 @@ class PriceCache:
     def __init__(self) -> None:
         self._prices: dict[str, PriceUpdate] = {}
         self._lock = Lock()
-        self._version: int = 0  # Monotonically increasing; bumped on every update
+        self._version: int = 0  # Bumped on every change that SSE clients should see
+        self._last_success: float | None = None  # Unix seconds
 
-    def update(self, ticker: str, price: float, timestamp: float | None = None) -> PriceUpdate:
+    def update(
+        self,
+        ticker: str,
+        price: float,
+        timestamp: float | None = None,
+        reference_price: float | None = None,
+    ) -> PriceUpdate:
         """Record a new price for a ticker. Returns the created PriceUpdate.
 
-        Automatically computes direction and change from the previous price.
-        If this is the first update for the ticker, previous_price == price (direction='flat').
+        If reference_price is omitted, the ticker keeps the one it has. A ticker's
+        first price becomes its reference price if none was ever given.
         """
         with self._lock:
-            ts = timestamp or time.time()
             prev = self._prices.get(ticker)
-            previous_price = prev.price if prev else price
+            if reference_price is None:
+                reference_price = prev.reference_price if prev else price
 
             update = PriceUpdate(
                 ticker=ticker,
                 price=round(price, 2),
-                previous_price=round(previous_price, 2),
-                timestamp=ts,
+                previous_price=prev.price if prev else round(price, 2),
+                reference_price=round(reference_price, 2),
+                timestamp=time.time() if timestamp is None else timestamp,
             )
             self._prices[ticker] = update
             self._version += 1
@@ -57,9 +67,25 @@ class PriceCache:
         return update.price if update else None
 
     def remove(self, ticker: str) -> None:
-        """Remove a ticker from the cache (e.g., when removed from watchlist)."""
+        """Remove a ticker, and tell SSE clients if it had a price."""
         with self._lock:
-            self._prices.pop(ticker, None)
+            if self._prices.pop(ticker, None) is not None:
+                self._version += 1
+
+    def mark_feed_success(self) -> None:
+        """Record a simulator step or successful poll, even if no price changed."""
+        with self._lock:
+            self._last_success = time.time()
+            self._version += 1
+
+    def is_feed_fresh(self, max_age: float = MAX_FEED_AGE) -> bool:
+        """True if the feed succeeded within the last max_age seconds.
+
+        This is about the feed, not the age of any price: 15-minute delayed data
+        from a healthy feed is fresh.
+        """
+        with self._lock:
+            return self._last_success is not None and time.time() - self._last_success <= max_age
 
     @property
     def version(self) -> int:

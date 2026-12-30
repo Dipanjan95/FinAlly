@@ -101,3 +101,48 @@ class TestPriceCache:
         cache = PriceCache()
         update = cache.update("AAPL", 190.12345)
         assert update.price == 190.12
+
+    def test_reference_price_defaults_to_first_price(self):
+        """Test that the first price is the reference until the ticker is removed."""
+        cache = PriceCache()
+        cache.update("AAPL", 190.00)
+        assert cache.update("AAPL", 195.00).reference_price == 190.00
+        cache.remove("AAPL")
+        assert cache.update("AAPL", 195.00).reference_price == 195.00
+
+    def test_reference_price_can_be_set_and_is_kept(self):
+        """Test that an explicit reference price is kept when later updates omit it."""
+        cache = PriceCache()
+        cache.update("AAPL", 190.00, reference_price=188.00)
+        assert cache.update("AAPL", 191.00).reference_price == 188.00
+        assert cache.update("AAPL", 191.00, reference_price=189.00).reference_price == 189.00
+
+    def test_remove_bumps_version_only_if_present(self):
+        """Test that removing a priced ticker is visible to SSE clients."""
+        cache = PriceCache()
+        cache.update("AAPL", 190.00)
+        version = cache.version
+        cache.remove("AAPL")
+        assert cache.version == version + 1
+        cache.remove("AAPL")
+        assert cache.version == version + 1
+
+    def test_feed_freshness(self, monkeypatch):
+        """Test that the feed is fresh for 60 seconds after a success."""
+        now = 1_000_000.0
+        monkeypatch.setattr("app.market.cache.time.time", lambda: now)
+        cache = PriceCache()
+        assert not cache.is_feed_fresh()  # Never succeeded
+
+        cache.mark_feed_success()
+        now += 60
+        assert cache.is_feed_fresh()
+        now += 1
+        assert not cache.is_feed_fresh()
+
+    def test_price_age_does_not_affect_feed_freshness(self):
+        """Test that delayed data from a healthy feed is fresh."""
+        cache = PriceCache()
+        cache.update("AAPL", 190.00, timestamp=1.0)
+        cache.mark_feed_success()
+        assert cache.is_feed_fresh()
