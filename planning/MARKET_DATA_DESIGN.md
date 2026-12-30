@@ -2,9 +2,9 @@
 
 How to build the market data backend described in `PLAN.md` §6: one interface, two sources (simulator and Massive API), a shared price cache, and the SSE stream.
 
-**Status.** Implemented in `backend/app/market/` (build step 2 in `PLAN.md` §13). §7 still has to be done, with the database and the FastAPI app. This document replaces `planning/archive/MARKET_DATA_DESIGN.md`. "Changed", "new" and "current code" below compare with the version before this design. If this document and `PLAN.md` disagree, `PLAN.md` wins.
+**Status.** Implemented in `backend/app/market/` (build step 2 in `PLAN.md` §13). §7 is implemented in `backend/app/main.py`, `context.py`, `db/` and `portfolio/`. This document replaces `planning/archive/MARKET_DATA_DESIGN.md`. "Changed", "new" and "current code" below compare with the version before this design. If this document and `PLAN.md` disagree, `PLAN.md` wins.
 
-**How far the code here has been checked.** Every file in §§3-6 is shown complete. All 115 tests pass at 98% coverage, the real `massive` 2.2.0 client was run against a local HTTP server, and the stream was read through a real uvicorn process. Nothing has been run against the live Massive API, because that needs a paid key. Code in §7 marked *sketch* depends on the database module, which does not exist yet.
+**How far the code here has been checked.** Every file in §§3-6 is shown complete. All 115 tests pass at 98% coverage, the real `massive` 2.2.0 client was run against a local HTTP server, and the stream was read through a real uvicorn process. Nothing has been run against the live Massive API, because that needs a paid key. The code in §7 is the original outline. The implementation differs in names and small details, so read it there.
 
 ## Contents
 
@@ -1191,7 +1191,7 @@ const dailyChangePercent = (p: PriceUpdate) =>
 
 ## 7. Using market data from the rest of the app
 
-### 7.1 Startup and shutdown (*sketch*: `db` is the future database module)
+### 7.1 Startup and shutdown (outline)
 
 ```python
 from collections.abc import AsyncIterator
@@ -1240,7 +1240,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8080 --timeout-graceful-shutdown 3
 
 - Run **one** uvicorn worker. Each worker would have its own simulator and cache.
 
-### 7.2 Keeping tracked tickers up to date (*sketch*)
+### 7.2 Keeping tracked tickers up to date (outline)
 
 ```python
 async def refresh_tracking(source: MarketDataSource) -> None:
@@ -1254,7 +1254,7 @@ async def refresh_tracking(source: MarketDataSource) -> None:
 | Add to watchlist | Starts tracking, from the saved price if there is one |
 | Remove from watchlist, not held | Stops tracking |
 | Remove from watchlist, still held | Nothing |
-| Sell everything, not on watchlist | Stops tracking |
+| Sell everything | Nothing. Every trade adds its ticker to the watchlist first (`PLAN.md` §8) |
 | Trade a ticker not on the watchlist | Commit the watchlist row, call it, **then** look up the price |
 
 Call it from `async def` routes. FastAPI runs plain `def` routes in other threads, and the sources are not thread-safe. Don't `await` anything between reading the database and calling `sync_tracked_tickers`, or another request could change the tables in between.

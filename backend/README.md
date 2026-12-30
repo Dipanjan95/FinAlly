@@ -5,6 +5,12 @@ FastAPI backend for the FinAlly AI Trading Workstation.
 ## Structure
 
 - `app/` - Application code
+  - `main.py` - FastAPI app, startup and shutdown
+  - `context.py` - Database, price cache and price source for request handlers
+  - `errors.py` - Errors shown to the user
+  - `db/` - SQLite schema, seed data and transactions
+  - `watchlist/` - Watchlist API
+  - `portfolio/` - Portfolio, trading and history API
   - `market/` - Market data subsystem
     - `models.py` - PriceUpdate dataclass
     - `cache.py` - Thread-safe price cache
@@ -17,7 +23,13 @@ FastAPI backend for the FinAlly AI Trading Workstation.
     - `seed_prices.py` - Default ticker prices and parameters
 
 - `tests/` - Unit and integration tests
-  - `market/` - Market data tests
+  - One directory per part of `app/`
+
+## Running
+
+```bash
+uv run uvicorn app.main:app --port 8080 --timeout-graceful-shutdown 3
+```
 
 ## Running Tests
 
@@ -40,6 +52,7 @@ uv run pytest -v
 
 ## Environment Variables
 
+- `DB_PATH` - Optional. SQLite file location, `db/finally.db` in the project root by default.
 - `MASSIVE_API_KEY` - Optional. If set, use real market data from Massive API. If not set, use the built-in simulator.
 
 ## Development

@@ -7,6 +7,36 @@ cd backend
 uv sync --extra dev   # Install all dependencies including test/lint tools
 ```
 
+## Running the App
+
+```bash
+uv run uvicorn app.main:app --port 8080 --timeout-graceful-shutdown 3
+```
+
+Use one worker only. API docs are at `/docs`. The database is `db/finally.db` in the project root unless `DB_PATH` is set. If `backend/static/` exists when the app starts, it is served as the frontend.
+
+## App Structure
+
+| Module | Contents |
+|---|---|
+| `app/main.py` | `create_app()`, startup and shutdown, error handlers |
+| `app/context.py` | `AppContext` (`conn`, `cache`, `source`). Routes take a `ctx: Context` parameter |
+| `app/errors.py` | `ApiError(status_code, message)`, returned to the client as `{detail: message}` |
+| `app/db/` | Schema, seed data, `connect()`, `transaction()`, `iso()`, `last_prices` |
+| `app/watchlist/` | `add_ticker()`, `remove_ticker()`, `list_watchlist()` and routes |
+| `app/portfolio/` | `place_trade()`, `get_portfolio()`, snapshots, history and routes |
+| `app/market/` | Prices (below) |
+
+### Rules
+
+- **Routes are `async def`** and run on the event loop. The database connection and price source are not thread-safe.
+- **Never `await` inside `with transaction(conn)`.** That is what stops overlapping trades from spending the same cash.
+- **Trades go through `place_trade(ctx, trade_id, order)`**, from the API and from chat. It applies every rule in `PLAN.md` §8, and repeating a `trade_id` never trades twice. To save something in the same transaction as a trade, as chat must, call `execute_trade()` inside your own transaction, after the same checks that `place_trade()` makes.
+- **Call `ctx.refresh_tracking()`** after changing the watchlist or positions outside these functions.
+- **Write times with `iso()`**, so that they sort correctly as text.
+
+In tests, use the `ctx` fixture for services and `client` for the API (`tests/conftest.py`). Both use a temporary database and fixed prices of $100.
+
 ## Market Data API
 
 The market data subsystem lives in `app/market/`. Use these imports:

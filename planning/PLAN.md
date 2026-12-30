@@ -588,6 +588,6 @@ Both commands are safe to run repeatedly. The SQLite database persists on the na
 
 1. **Repo basics** (done): `.gitignore`, `.env.example`, `backend/.python-version` and `README.md`.
 2. **Market data changes** (done) listed at the end of §6.
-3. **Database, portfolio and watchlist APIs**, in parallel with the **frontend** built against the response shapes in §8.
+3. **Database, portfolio and watchlist APIs** (done; see `backend/CLAUDE.md`), in parallel with the **frontend** built against the response shapes in §8.
 4. **Chat**, starting with mock mode.
 5. **Docker and E2E tests.**
