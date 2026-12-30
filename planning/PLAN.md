@@ -12,7 +12,7 @@ This is the capstone project for an agentic AI coding course. It is built entire
 
 ### First Launch
 
-The user runs `docker compose up --build` and opens `http://localhost:8080`. No login, no signup. They immediately see:
+The user runs `docker compose up --build` and opens `http://localhost:8080`. No login, no signup, and no `.env` file needed: without one, the simulator runs and chat explains that it needs an API key. They immediately see:
 
 - A watchlist of 10 default tickers with live-updating prices in a grid
 - $10,000 in virtual cash
@@ -117,7 +117,7 @@ finally/
 ## 5. Environment Variables
 
 ```bash
-# Required: OpenRouter API key for LLM chat functionality
+# Needed for AI chat only: OpenRouter API key
 OPENROUTER_API_KEY=your-openrouter-api-key-here
 
 # Optional: Massive (Polygon.io) API key for real market data
@@ -139,7 +139,7 @@ LLM_MOCK=false
 - If `LLM_MOCK=true` → backend returns deterministic mock LLM responses (for E2E tests)
 - If `OPENROUTER_API_KEY` is missing → chat replies with a friendly error message, and everything else works normally
 - `DB_PATH` sets the SQLite file location. The Dockerfile sets it to `/app/db/finally.db`; tests point it at a temporary file
-- The backend reads `.env` from the project root (passed to the container by `env_file` in `docker-compose.yml`). Create it by copying `.env.example`
+- The backend reads `.env` from the project root (passed to the container by `env_file` in `docker-compose.yml`). The file is optional; create it by copying `.env.example`
 
 ---
 
@@ -163,7 +163,15 @@ Both the simulator and the Massive client implement the same abstract interface.
 - REST API polling (not WebSocket) — simpler
 - Requires a Stocks Starter plan or higher. The free Stocks Basic plan does not include the snapshot endpoint. Starter and Developer data is 15 minutes delayed; Advanced is real-time
 - Polls for all tracked tickers in one call on a configurable interval (default 15 seconds; 2-15 seconds is reasonable)
-- Uses the last trade price where the plan includes it (Developer and higher), otherwise the latest minute bar, then the day bar
+- Uses the first of these that has a price above 0, and converts its timestamp to Unix seconds:
+
+| Source | Price | Timestamp | Unit |
+|---|---|---|---|
+| Last trade (Developer plan and higher) | `last_trade.price` | `last_trade.sip_timestamp` | nanoseconds |
+| Latest minute bar | `min.close` | `min.timestamp` | milliseconds |
+| Day bar (has no timestamp of its own) | `day.close` | snapshot `updated` | nanoseconds |
+
+- A ticker missing from a successful poll, or with no price above 0, keeps its last cached price (Massive clears snapshot data every night)
 - Parses REST response into the same format as the simulator
 
 ### Tracked Tickers
@@ -177,15 +185,24 @@ Both the simulator and the Massive client implement the same abstract interface.
 - A single background task (simulator or Massive poller) writes to an in-memory price cache
 - The cache holds the latest price, previous price, reference price, and timestamp for each ticker
 - The reference price is the baseline for daily change %: the session's starting price for the simulator, the previous close for Massive
+- The cache also records when the feed last succeeded (a simulator step or a successful Massive poll; with nothing to track, a poll makes no request and counts as successful). This is separate from each price's market timestamp, so a healthy delayed feed can be told apart from a failing one
 - SSE streams read from this cache and push updates to connected clients
 - This architecture supports future multi-user scenarios without changes to the data layer
+
+### Which Prices Can Be Used
+
+- **To fill a trade**: the ticker must have a price in the cache, and the feed must have succeeded within the last 60 seconds. Otherwise the trade fails and changes no cash, position or trade history
+- **Delayed data and closed markets**: trades still fill at the latest cached price, whatever its market timestamp. This is a simulation, so there are no market hours
+- **To value a position**: use the cached price even if the feed is failing, otherwise the ticker's price in `last_prices`. Every trade saves that price, so a held ticker always has a value and a missing quote never causes a false drop in the P&L chart
+- With Massive, `last_prices` is only used to value positions. It never fills a trade and is never put in the cache
 
 ### SSE Streaming
 
 - Endpoint: `GET /api/stream/prices`
 - Long-lived SSE connection; client uses native `EventSource` API
-- Server pushes price updates for all tracked tickers at a regular cadence (~500ms). This can include held tickers that are not on the watchlist, so the frontend filters for the watchlist panel
-- Each SSE event is one JSON object containing every tracked ticker, keyed by symbol:
+- The server checks for changes every ~500ms and pushes an event if there are any. An event is sent on connect, after every simulator step or successful Massive poll (even if no price changed), and when a ticker is removed
+- Each SSE event is a full snapshot that replaces the one before it: one JSON object containing every tracked ticker that has a price, keyed by symbol. A ticker missing from the event has no live price: it is either no longer tracked or still waiting for its first price. `{}` is a valid event
+- Events can include held tickers that are not on the watchlist, so the frontend filters for the watchlist panel
 
 ```json
 {
@@ -205,7 +222,11 @@ The market data component is complete, but these decisions came later and still 
 
 - Accept starting prices in `start()` and `add_ticker()`, so the simulator can resume from `last_prices`
 - Add `reference_price` to `PriceUpdate`, the cache and the SSE payload
+- Record the time of the last successful feed update in the cache, and bump the cache version on every successful poll and on ticker removal
+- Send `{}` from the SSE stream when nothing is tracked; the current code skips empty snapshots
+- Fix last trades in `MassiveDataSource`. It reads `last_trade.timestamp`, which the `massive` client does not have, so with a real key every ticker is skipped and no prices appear. Use the fields and units in the table above
 - Fall back to the minute and day bars in `MassiveDataSource` when there is no last trade
+- Build the Massive test data with the client's own `TickerSnapshot.from_dict()` and API-shaped JSON. The current tests use `MagicMock`, which accepts any field name and hides the bug above
 
 ---
 
@@ -235,8 +256,8 @@ The app is single-user, so tables have no `user_id` column.
 
 **positions** — Current holdings (one row per ticker)
 - `ticker` TEXT PRIMARY KEY
-- `quantity` REAL (fractional shares supported)
-- `avg_cost` REAL
+- `quantity` REAL (fractional shares, up to 4 decimal places)
+- `avg_cost` REAL (not rounded)
 - `updated_at` TEXT (ISO timestamp)
 
 **last_prices** — Latest price per ticker, saved with every portfolio snapshot. Rows are kept when a ticker is no longer tracked, so it resumes from the same price if added again.
@@ -244,11 +265,11 @@ The app is single-user, so tables have no `user_id` column.
 - `price` REAL
 - `updated_at` TEXT (ISO timestamp)
 
-**trades** — Trade history (append-only log)
-- `id` TEXT PRIMARY KEY (UUID)
+**trades** — Trade history (append-only log, successful trades only)
+- `id` TEXT PRIMARY KEY (the `request_id` for manual trades, `{request_id}:{index}` for chat trades, see §8)
 - `ticker` TEXT
 - `side` TEXT (`"buy"` or `"sell"`)
-- `quantity` REAL (fractional shares supported)
+- `quantity` REAL (fractional shares, up to 4 decimal places)
 - `price` REAL
 - `executed_at` TEXT (ISO timestamp)
 
@@ -258,10 +279,10 @@ The app is single-user, so tables have no `user_id` column.
 - `recorded_at` TEXT (ISO timestamp)
 
 **chat_messages** — Conversation history with LLM
-- `id` TEXT PRIMARY KEY (UUID)
+- `id` TEXT PRIMARY KEY (the `request_id` for user messages, `{request_id}:reply` for the assistant's reply)
 - `role` TEXT (`"user"` or `"assistant"`)
 - `content` TEXT
-- `actions` TEXT (JSON — trades and watchlist changes attempted, each with its success or error; null for user messages)
+- `actions` TEXT (JSON — trades and watchlist changes attempted, each with its status and any error; null for user messages)
 - `created_at` TEXT (ISO timestamp)
 
 ### Default Seed Data
@@ -282,15 +303,27 @@ The app is single-user, so tables have no `user_id` column.
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/api/portfolio` | Current positions, cash balance, total value, unrealized P&L |
-| POST | `/api/portfolio/trade` | Execute a trade: `{ticker, quantity, side}` |
+| POST | `/api/portfolio/trade` | Execute a trade: `{request_id, ticker, quantity, side}` |
 | GET | `/api/portfolio/history` | Portfolio value snapshots for the last 24 hours (for P&L chart) |
 
 **Trade rules:**
-- Quantity must be greater than 0; fractional quantities are allowed
+- Quantity must be at least 0.0001 with at most 4 decimal places. Anything else is rejected, not rounded
+- The trade value (quantity × price) is rounded to the nearest cent before it changes cash, and a trade worth less than $0.01 is rejected
 - Buys need enough cash and update `avg_cost` as a weighted average. Sells need enough shares and leave `avg_cost` unchanged
-- A position is deleted when its quantity reaches zero, with a small tolerance for fractional rounding
-- The cash, position, trade and snapshot writes share one database transaction
-- Trading a ticker that isn't on the watchlist adds it to the watchlist first. If it has no price yet (with Massive, up to one poll interval), the trade fails with a clear "price not available yet" error
+- The new position quantity is rounded to 4 decimal places after each trade, so selling everything reaches exactly zero. The position is then deleted
+- The cash and share checks and the cash, position, trade, `last_prices` and snapshot writes share one database transaction, so two overlapping buys can't spend the same cash
+- Trading a ticker that isn't on the watchlist adds it to the watchlist first, once the quantity and ticker format are valid. That addition is saved separately and stays even if the trade fails
+- If the ticker has no price yet (with Massive, up to one poll interval after it is added), the trade fails with 409 and a message such as "PYPL is on your watchlist but has no price yet. Try again in a few seconds." A feed that has stopped updating (§6) also returns 409. Nothing is queued; the user submits the trade again
+- These rules are the same for manual and chat trades
+
+### Safe Retries
+
+A trade can commit and its response still be lost, so sending it again must not trade twice.
+
+- The frontend creates a UUID `request_id` for each trade and chat message. If no response arrives (network error or 5xx), sending the same thing again reuses the ID. After any other response, or if the user changes the input, it uses a new ID
+- **Manual trades**: if a trade with that ID exists, the backend returns it with the current portfolio and does not trade again. If its ticker, side or quantity differ, it returns 409. Failed trades are not stored, so retrying one simply tries again
+- **Chat**: requests are processed one at a time. If a reply with that ID exists, the backend does not call the LLM again. It runs only the actions still marked `pending` and returns the stored reply (§9)
+- Watchlist changes need no ID because repeating them is harmless: adding an existing ticker returns the existing entry, and removing a missing one returns 204
 
 ### Watchlist
 | Method | Path | Description |
@@ -317,7 +350,7 @@ This is the contract between the frontend and backend agents.
 ```
 GET    /api/portfolio           {cash_balance, total_value, unrealized_pnl,
                                  positions: [{ticker, quantity, avg_cost, current_price,
-                                              unrealized_pnl, pnl_percent}]}
+                                              unrealized_pnl, pnl_percent, price_as_of}]}
 POST   /api/portfolio/trade     {trade: {ticker, side, quantity, price, executed_at},
                                  portfolio: <same as GET /api/portfolio>}
 GET    /api/portfolio/history   [{recorded_at, total_value}]                 oldest first
@@ -330,8 +363,9 @@ POST   /api/chat                {message, trades: [{ticker, side, quantity, stat
 Errors                          4xx with {detail: "human-readable reason"}
 ```
 
-- The request body for `POST /api/chat` is `{message}`
-- `status` is `"ok"` or `"error"`. `error` is null on success, and `price` is null on failure
+- The request body for `POST /api/chat` is `{request_id, message}`
+- `price_as_of` is the ISO timestamp of the price used to value the position
+- `status` is `"ok"` or `"error"`. `error` is null on success, and `price` is null on failure. `GET /api/chat` can also return `"pending"` for an action that was interrupted before it ran
 - `actions` in the chat history is `{trades, watchlist_changes}` in the same shape as the `POST /api/chat` response, or null for user messages
 
 ---
@@ -352,9 +386,9 @@ When the user sends a chat message, the backend:
 2. Loads the last 20 messages from the `chat_messages` table, including the results of past actions
 3. Constructs a prompt with a system message, portfolio context, conversation history, and the user's new message
 4. Calls the LLM via LiteLLM → OpenRouter, requesting structured output, using the cerebras-inference skill
-5. Parses the complete structured JSON response
-6. Auto-executes any watchlist changes, then any trades, specified in the response (in that order, so "add PYPL and buy 5" works)
-7. Stores the message and the result of each action in `chat_messages`
+5. Parses the complete structured JSON response, then stores the user message and the reply with every action marked `pending`, so a retry can pick up where an interrupted request stopped (§8)
+6. Auto-executes any watchlist changes, then any trades, specified in the response (in that order, so "add PYPL and buy 5" works with the simulator). With Massive, a newly added ticker has no price until the next poll, so the add succeeds, the buy fails with the "no price yet" error, and the two results are shown separately
+7. Records each action's result in `chat_messages` in the same transaction as its effects
 8. Returns the complete JSON response to the frontend (no token-by-token streaming — Cerebras inference is fast enough that a loading indicator is sufficient)
 
 ### Structured Output Schema
@@ -397,6 +431,7 @@ The LLM should be prompted as "FinAlly, an AI trading assistant" with instructio
 - Suggest trades with reasoning
 - Execute trades when the user asks or agrees
 - Manage the watchlist proactively
+- Use trade quantities with at most 4 decimal places
 - Be concise and data-driven in responses
 - Always respond with valid structured JSON
 
@@ -431,7 +466,7 @@ The frontend is a single-page application with a dense, terminal-inspired layout
 - **P&L chart** — line chart showing total portfolio value over time, using data from `portfolio_snapshots`
 - **Positions table** — tabular view of all positions: ticker, quantity, avg cost, current price, unrealized P&L, % change
 - **Trade bar** — simple input area: ticker field, quantity field, buy button, sell button. Market orders, instant fill.
-- **AI chat panel** — docked/collapsible sidebar. Message input, scrolling conversation history, loading indicator while waiting for LLM response. Trades and watchlist changes shown inline, each with its success or error. Loads past messages from `GET /api/chat`.
+- **AI chat panel** — docked/collapsible sidebar. Message input, scrolling conversation history, loading indicator while waiting for LLM response. Trades and watchlist changes shown inline, each with its success or error (`pending` ones are shown as not executed). Loads past messages from `GET /api/chat`.
 - **Header** — portfolio total value (updating live), connection status indicator, cash balance
 
 ### Technical Notes
@@ -439,9 +474,14 @@ The frontend is a single-page application with a dense, terminal-inspired layout
 - Use `EventSource` for SSE connection to `/api/stream/prices`
 - Use Recharts for all charts: main chart, P&L chart, sparklines and treemap
 - Keep one price buffer per ticker, shared by the sparkline and main chart and capped at about 1,000 points
-- Calculate total value and P&L live from SSE prices plus cash and positions. Refetch `/api/portfolio` after each trade or chat response; no polling
-- Show a visible error if no prices arrive within 20 seconds of page load (e.g., a Massive key whose plan doesn't include snapshots)
-- Price flash effect: on receiving a new price, briefly apply a CSS class with background color transition, then remove it
+- Calculate total value and P&L live from SSE prices plus cash and positions. For a position with no SSE price, use `current_price` from `/api/portfolio` and show its `price_as_of` time
+- Refetch `/api/portfolio` and `/api/watchlist` after each trade or chat response, including failed trades, because a failed trade can still add a ticker to the watchlist. The SSE stream can't show this, since it also contains held tickers
+- Load `/api/portfolio/history` on page load, every 30 seconds, and after each trade or chat response. This is the only polling
+- Send a `request_id` with every trade and chat message, and reuse it as described in §8
+- Show a visible error if there are tickers to track but no prices arrive within 20 seconds of page load (e.g., a Massive key whose plan doesn't include snapshots)
+- Show a visible "prices are out of date" warning if no SSE event arrives for 60 seconds, and clear it on the next event
+- Add a chart point only when a ticker's `timestamp` changes, because an event can repeat prices that have not been updated
+- Price flash effect: when a ticker's price differs from the one last received, briefly apply a CSS class with background color transition, then remove it
 - All API calls go to the same origin (`/api/*`) — no CORS configuration needed
 - Tailwind CSS for styling with a custom dark theme
 
@@ -477,8 +517,10 @@ services:
   finally:
     build: .
     ports:
-      - "8080:8080"
-    env_file: .env
+      - "127.0.0.1:8080:8080"   # this computer only; the app has no login
+    env_file:
+      - path: .env
+        required: false         # needs Docker Compose 2.24 or later
     volumes:
       - finally-data:/app/db
 
@@ -488,10 +530,11 @@ volumes:
 ```
 
 ```bash
-cp .env.example .env           # first time only, then add your OpenRouter key
 docker compose up --build      # start, then open http://localhost:8080
 docker compose down            # stop; the data volume is kept
 ```
+
+To use AI chat, copy `.env.example` to `.env`, add your OpenRouter key, and start the app again.
 
 Both commands are safe to run repeatedly. The SQLite database persists on the named volume `finally-data`, mounted at `/app/db`.
 
@@ -502,8 +545,12 @@ Both commands are safe to run repeatedly. The SQLite database persists on the na
 ### Unit Tests (within `frontend/` and `backend/`)
 
 **Backend (pytest)**:
-- Market data: simulator generates valid prices, GBM math is correct, Massive API response parsing works, both implementations conform to the abstract interface
-- Portfolio: trade execution logic, P&L calculations, edge cases (selling more than owned, buying with insufficient cash, selling at a loss)
+- Market data: simulator generates valid prices, GBM math is correct, Massive API response parsing works for each price source against a known UTC time, both implementations conform to the abstract interface
+- SSE: removing the last ticker sends `{}`, and a successful poll with no price changes still sends an event
+- Stale prices: after a good poll followed by 60 seconds of failures, trades are rejected and positions keep their value; after a restart, a held ticker with no quote is valued from `last_prices`
+- Portfolio: trade execution logic, P&L calculations, edge cases (selling more than owned, buying with insufficient cash, selling at a loss, the smallest allowed buy, too many decimal places, fully selling a position built from several fractional buys, two overlapping buys that can't both be afforded)
+- Retries: repeating a trade or chat message with the same `request_id` trades once, including when a chat request is interrupted after its first action
+- New tickers: a trade with no price yet keeps the watchlist addition and changes nothing else, and a new trade succeeds once a price arrives
 - LLM: structured output parsing handles all valid schemas, graceful handling of malformed responses, timeouts and a missing API key, trade validation within chat flow
 - API routes: correct status codes, response shapes, error handling
 
@@ -515,12 +562,19 @@ Both commands are safe to run repeatedly. The SQLite database persists on the na
 - Chat message rendering and loading state
 - Heatmap colors match P&L
 - SSE reconnection updates the connection status indicator
+- The "prices are out of date" warning appears after 60 seconds without an event and clears on the next one
+- The watchlist refreshes after a failed trade, and the P&L chart updates while the page is idle
 
 ### E2E Tests (in `test/`)
 
 **Infrastructure**: A separate `docker-compose.test.yml` in `test/` that spins up the app container plus a Playwright container. This keeps browser dependencies out of the production image.
 
-**Environment**: Tests run with `LLM_MOCK=true` by default for speed and determinism. Each run starts with a fresh database.
+**Environment**: `docker-compose.test.yml` is a standalone file that does not extend `docker-compose.yml`, so tests can't touch the user's data or keys:
+- It sets `LLM_MOCK=true` for speed and determinism, and an empty `MASSIVE_API_KEY` so the simulator is always used. It does not load `.env`
+- It never uses the `finally-data` volume. The database is on a `tmpfs` mount, so each run starts fresh
+- It publishes no host ports, so it can run while the app is running
+
+**Smoke test**: separately, run `docker compose up --build` from a fresh checkout with no `.env`, using a different project name, volume name and host port if the app is already in use. Check that ten simulated prices and the $10,000 balance appear, chat explains the missing API key, and the port is only bound to `127.0.0.1`.
 
 **Key Scenarios**:
 - Fresh start: default watchlist appears, $10k balance shown, prices are streaming
